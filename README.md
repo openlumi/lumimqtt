@@ -25,6 +25,25 @@ can be overridden with `LUMIMQTT_CONFIG` environment variable.
 
 
 
+### Gateway LED effects
+
+Home Assistant discovers the effects on the existing MQTT light. To start one
+manually, publish `{"state":"ON","effect":"Pulsing"}` to `lumi/<ID>/light/set`.
+
+- `Flashing`: alternate half a second on and half a second off.
+- `Pulsing`: fade out and back in over three seconds.
+- `Rainbow`: cycle through the hue wheel in twelve seconds.
+- `Beacon`: two short flashes every two seconds.
+
+Brightness limits all effects. Rainbow temporarily overrides the selected RGB
+color. Send `{"effect":"None"}` for steady light or `{"state":"OFF"}` to stop
+and turn off. MQTT reports the selected effect and base color, not each frame.
+
+For a timed notification, use `flash: short` or `flash: long` with Home
+Assistant's `light.turn_on` (2 or 10 seconds by default). The corresponding
+MQTT command uses seconds, e.g. `{"state":"ON","flash":2}`. The previous
+light state or effect resumes afterwards unless another command intervenes.
+
 ### Binary sensors (soldered to GPIO points)
 
 |      Action      |          Topic          | Expected values |
