@@ -87,6 +87,7 @@ class LumiMqtt:
         self._light_transition_period = light_transition_period
         self._light_notification_period = light_notification_period
         self._light_last_sent = None
+        self._published_effects: ty.Dict[Light, str] = {}
         self._reconnection_interval = reconnection_interval
         self._client = aio_mqtt.Client(
             loop=aio.get_running_loop(),
@@ -402,6 +403,8 @@ class LumiMqtt:
                 for light in self.lights:
                     now = datetime.now()
                     should_send = (
+                        self._published_effects.get(light) !=
+                        light.state['effect'] or
                         self._light_last_sent is None or
                         (now - self._light_last_sent).seconds >=
                         self._light_notification_period
@@ -432,6 +435,7 @@ class LumiMqtt:
         )
 
     async def _publish_light(self, light: Light):
+        effect = light.state['effect']
         await self._client.publish(
             aio_mqtt.PublishableMessage(
                 topic_name=self._get_topic(light.topic),
@@ -439,6 +443,7 @@ class LumiMqtt:
                 qos=aio_mqtt.QOSLevel.QOS_1,
             ),
         )
+        self._published_effects[light] = effect
 
     async def _handle_buttons(self):
         tasks = [

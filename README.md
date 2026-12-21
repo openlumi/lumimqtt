@@ -34,8 +34,18 @@ manually, publish `{"state":"ON","effect":"Pulsing"}` to `lumi/<ID>/light/set`.
 - `Pulsing`: fade out and back in over three seconds.
 - `Rainbow`: cycle through the hue wheel in twelve seconds.
 - `Beacon`: two short flashes every two seconds.
+- `Sunrise`: brighten from dim amber to steady warm white.
+- `Sunset`: fade from warm white to amber and switch off.
 
-Brightness limits all effects. Rainbow temporarily overrides the selected RGB
+Sunrise and Sunset run once over 15 minutes by default. Set `transition` in
+seconds (0–3600) to override the duration; zero jumps to the final state.
+For example, `{"state":"ON","effect":"Sunrise","transition":1800}` runs for
+30 minutes. `brightness` sets the peak (default: full for Sunrise, current
+brightness for Sunset). A manual brightness or color change stops the fade.
+During a fade, periodic state messages report the current color and brightness.
+
+For continuous effects, brightness limits the output.
+Rainbow temporarily overrides the selected RGB
 color. Send `{"effect":"None"}` for steady light or `{"state":"OFF"}` to stop
 and turn off. MQTT reports the selected effect and base color, not each frame.
 
