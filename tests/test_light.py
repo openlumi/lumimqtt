@@ -25,6 +25,15 @@ class TestLight(unittest.TestCase):
         return tuple(int((path / 'brightness').read_text())
                      for path in self.paths.values())
 
+    def server(self):
+        server = LumiMqtt(
+            'test', 'lumi/test', 'localhost', tls=False, verify_cert=True,
+            auto_discovery=True, sensor_retain=False, sensor_threshold=0,
+            sensor_debounce_period=0, light_transition_period=0,
+            light_notification_period=0, legacy_color_mode=False)
+        server.register(self.light)
+        return server
+
     def test_discovery(self):
         async def publish(message):
             self.assertEqual(message.topic_name,
@@ -32,12 +41,7 @@ class TestLight(unittest.TestCase):
             configs.append(json.loads(message.payload))
 
         async def check():
-            server = LumiMqtt(
-                'test', 'lumi/test', 'localhost', tls=False, verify_cert=True,
-                auto_discovery=True, sensor_retain=False, sensor_threshold=0,
-                sensor_debounce_period=0, light_transition_period=0,
-                light_notification_period=0, legacy_color_mode=False)
-            server.register(self.light)
+            server = self.server()
             server._client.publish = publish
             await server.send_config()
 
@@ -47,7 +51,8 @@ class TestLight(unittest.TestCase):
         self.assertTrue(config['effect'])
         self.assertTrue(config['flash'])
         self.assertEqual(config['effect_list'], [
-            'None', 'Flashing', 'Pulsing', 'Rainbow', 'Beacon'])
+            'None', 'Flashing', 'Pulsing', 'Rainbow', 'Beacon',
+            'Sunrise', 'Sunset'])
 
     def test_effects_from_cold_start(self):
         async def check():
@@ -161,5 +166,76 @@ class TestLight(unittest.TestCase):
             self.assertEqual(self.rgb(), (0, 0, 42))
             await self.light.set({'color': {'r': 0, 'g': 0, 'b': 0}}, 0)
             self.assertEqual(self.light.state['state'], 'OFF')
+
+        asyncio.run(check())
+
+    def test_sunrise(self):
+        async def check():
+            await self.light.set({'state': 'ON', 'effect': 'Sunrise',
+                                  'transition': 0.4, 'brightness': 150}, 1)
+            self.assertEqual(self.rgb(), (3, 1, 0))
+            await asyncio.sleep(0.23)
+            r, g, b = self.rgb()
+            self.assertTrue(3 < r < 100 and r > g > b)
+            await asyncio.sleep(0.28)
+            self.assertEqual(self.rgb(), (150, 135, 110))
+            self.assertEqual(self.light.state['effect'], 'None')
+            self.assertEqual(self.light.state['state'], 'ON')
+
+        asyncio.run(check())
+
+    def test_sunset(self):
+        async def check():
+            await self.light.set({'state': 'ON', 'brightness': 150}, 0)
+            await self.light.set({'effect': 'Sunset', 'transition': 0.4}, 1)
+            self.assertEqual(self.rgb(), (150, 135, 110))
+            await asyncio.sleep(0.23)
+            r, g, b = self.rgb()
+            self.assertTrue(3 < r < 100 and r > g > b)
+            await asyncio.sleep(0.28)
+            self.assertEqual(self.rgb(), (0, 0, 0))
+            self.assertEqual(self.light.state['effect'], 'None')
+            self.assertEqual(self.light.state['state'], 'OFF')
+            await self.light.set({'state': 'ON'}, 0)
+            self.assertEqual(self.rgb(), (150, 135, 110))
+
+        asyncio.run(check())
+
+    def test_sunset_publishes_off_before_next_minute(self):
+        async def check():
+            server = self.server()
+            server._light_notification_period = 60
+            server._client.is_connected = lambda: True
+            done = asyncio.Event()
+
+            async def publish(message):
+                if json.loads(message.payload)['state'] == 'OFF':
+                    done.set()
+
+            server._client.publish = publish
+            await server._light_handler(self.light, {
+                'state': 'ON', 'effect': 'Sunset', 'transition': 0.2})
+            task = asyncio.create_task(server._periodic_publish(0.02))
+            try:
+                await asyncio.wait_for(done.wait(), 0.6)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        asyncio.run(check())
+
+    def test_sunrise_default_and_manual_override(self):
+        async def check():
+            await self.light.set({'state': 'ON', 'effect': 'Sunrise'}, 1)
+            self.assertEqual(self.rgb(), (3, 1, 0))
+            self.assertEqual(self.light.SOLAR_DURATION, 900)
+            await self.light.set({'brightness': 90}, 0)
+            self.assertEqual(self.light.state['effect'], 'None')
+            self.assertEqual(self.rgb(), (90, 45, 0))
+            await self.light.set({'effect': 'Sunset', 'transition': 0}, 1)
+            self.assertEqual(self.rgb(), (0, 0, 0))
+            await self.light.set({'state': 'ON', 'effect': 'Sunrise',
+                                  'transition': 0}, 1)
+            self.assertEqual(self.rgb(), (255, 230, 187))
 
         asyncio.run(check())

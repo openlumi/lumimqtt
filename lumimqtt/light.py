@@ -36,7 +36,9 @@ class Light(Device):
     COLOR_MODE = 'rgb'
     BRIGHTNESS = True
     MAX_DURATION_SECONDS = 3600
-    EFFECTS = ('None', 'Flashing', 'Pulsing', 'Rainbow', 'Beacon')
+    SOLAR = ('Sunrise', 'Sunset')
+    SOLAR_DURATION = 900
+    EFFECTS = ('None', 'Flashing', 'Pulsing', 'Rainbow', 'Beacon') + SOLAR
 
     def __init__(self, name, devices: dict, topic):
         super().__init__(name, None, topic)
@@ -71,6 +73,8 @@ class Light(Device):
 
     async def set(self, value: dict, transition_period: float):
         effect = value.get('effect', self.state['effect'])
+        if effect in self.SOLAR and 'effect' not in value:
+            effect = 'None'
         if effect not in self.EFFECTS:
             logger.warning('Unknown light effect: %r', effect)
             return
@@ -129,6 +133,18 @@ class Light(Device):
             brightness = 0
             effect = 'None'
 
+        if effect in self.SOLAR:
+            self._duration = value.get('transition', self.SOLAR_DURATION)
+            self._peak = (brightness if effect == 'Sunset' else
+                          value.get('brightness', 255))
+            self._start = aio.get_running_loop().time()
+            self.state['effect'] = effect
+            self.state['state'] = 'ON'
+            await self._solar_frame(0 if self._duration else 1)
+            if self._duration:
+                self._animation = aio.create_task(self._animate())
+            return
+
         def color_repr(color: dict):
             return f'#{color["r"]:02x}{color["g"]:02x}{color["b"]:02x}'
 
@@ -173,6 +189,34 @@ class Light(Device):
                                  led.max_brightness))  # normalize
             await led.write(next_value)
 
+    async def _solar_frame(self, progress):
+        # Quadratic brightness, linear RGB from amber to warm white.
+        sunset = self.state['effect'] == 'Sunset'
+        if sunset and progress == 1:
+            white = {'r': 255, 'g': 230, 'b': 187}
+            await self._render(white, 0)
+            self.state.update(state='OFF', effect='None', color=white,
+                              brightness=self._peak)
+            return
+        t = 1 - progress if sunset else progress
+        color = {'r': 255, 'g': round(128 + 102 * t), 'b': round(187 * t)}
+        low = min(3, self._peak)
+        level = round(low + (self._peak - low) * t * t)
+        await self._render(color, level)
+        self.state.update(color=color, brightness=level)
+        if progress == 1:
+            self.state['effect'] = 'None'
+
+    async def _solar(self):
+        loop = aio.get_running_loop()
+        interval = max(1 / 12, self._duration / 1024)
+        while True:
+            elapsed = loop.time() - self._start
+            await self._solar_frame(min(1, elapsed / self._duration))
+            if elapsed >= self._duration:
+                return
+            await aio.sleep(min(interval, self._duration - elapsed))
+
     async def _flash(self, value):
         color = value.get('color', self.state['color'])
         if not any(color.values()):
@@ -200,6 +244,9 @@ class Light(Device):
                         brightness = 0
                     await self._render(color, brightness)
                     return
+            if effect in self.SOLAR:
+                await self._solar()
+                return
             while True:
                 level = brightness
                 delay = 1 / 12
